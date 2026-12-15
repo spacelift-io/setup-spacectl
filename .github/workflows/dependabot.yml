@@ -13,7 +13,11 @@ permissions:
 jobs:
   build:
     name: 🔧 Rebuild TypeScript
-    if: github.actor == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/npm_and_yarn/')
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dependabot/npm_and_yarn/')
     runs-on: ubuntu-latest
 
     steps:
@@ -48,7 +52,12 @@ jobs:
   auto-merge:
     name: 🤖 Approve and auto-merge
     needs: build
-    if: always() && github.actor == 'dependabot[bot]' && !contains(needs.*.result, 'failure')
+    if: >-
+      always() &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !contains(needs.*.result, 'failure')
     runs-on: ubuntu-latest
 
     steps:
