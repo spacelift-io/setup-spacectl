@@ -1,6 +1,8 @@
 import * as core from "@actions/core";
 import * as tc from "@actions/tool-cache";
 import * as github from "@actions/github";
+import { createHash } from "crypto";
+import { readFile } from "fs/promises";
 import os from "os";
 import path from "path";
 
@@ -25,10 +27,13 @@ export async function installAndGetFolder(): Promise<string> {
     return cached;
   }
 
-  const assetURL = await getAssetURL(version, arch);
+  const zipName = getZipName(version, arch);
+  const assetURL = getAssetURL(version, zipName);
   core.info(`Downloading Spacectl from ${assetURL}`);
 
   const zipPath = await tc.downloadTool(assetURL);
+  await verifyChecksum(zipPath, zipName, version);
+
   const extractedFolder = await tc.extractZip(zipPath, path.join(os.homedir(), "spacectl"));
   core.info(`Extracted Spacectl to ${extractedFolder}`);
 
@@ -47,15 +52,56 @@ async function saveToCache(extractedFolder: string, version: string, arch: strin
 }
 
 /**
- * Returns the URL of the Spacectl zip file for the given version and architecture.
- * @returns The URL of the Spacectl zip file.
- * @example "https://github.com/spacelift-io/spacectl/releases/download/v0.12.0/spacectl_0.12.0_linux_arm64.zip"
+ * Verifies the downloaded zip file against the SHA256SUMS file of the same release.
+ * Throws if the checksum doesn't match, or if the release has no checksum for the zip file.
  */
-async function getAssetURL(version: string, arch: string): Promise<string> {
+async function verifyChecksum(zipPath: string, zipName: string, version: string): Promise<void> {
+  const checksumsURL = getAssetURL(version, `spacectl_${version.substring(1)}_SHA256SUMS`);
+  const checksumsPath = await tc.downloadTool(checksumsURL);
+  const checksums = await readFile(checksumsPath, "utf8");
+
+  // Each line has the format of "<sha256>  <file name>"
+  const expected = checksums
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .find(([, fileName]) => fileName === zipName)?.[0];
+
+  if (!expected) {
+    const errMsg = `Could not find a checksum for ${zipName} in ${checksumsURL}`;
+    core.setFailed(errMsg);
+    throw new Error(errMsg);
+  }
+
+  const actual = createHash("sha256")
+    .update(await readFile(zipPath))
+    .digest("hex");
+
+  if (actual !== expected) {
+    const errMsg = `Checksum mismatch for ${zipName}: expected ${expected}, got ${actual}`;
+    core.setFailed(errMsg);
+    throw new Error(errMsg);
+  }
+
+  core.info(`Verified the SHA-256 checksum of ${zipName}`);
+}
+
+/**
+ * Returns the name of the Spacectl zip file for the given version and architecture.
+ * @example "spacectl_0.12.0_linux_arm64.zip"
+ */
+function getZipName(version: string, arch: string): string {
   const versionWithoutLeadingV = version.substring(1);
   const platform = getPlatform();
 
-  return `${downloadURL}/${version}/spacectl_${versionWithoutLeadingV}_${platform}_${arch}.zip`;
+  return `spacectl_${versionWithoutLeadingV}_${platform}_${arch}.zip`;
+}
+
+/**
+ * Returns the download URL of a file attached to the given Spacectl release.
+ * @example "https://github.com/spacelift-io/spacectl/releases/download/v0.12.0/spacectl_0.12.0_linux_arm64.zip"
+ */
+function getAssetURL(version: string, fileName: string): string {
+  return `${downloadURL}/${version}/${fileName}`;
 }
 
 /**

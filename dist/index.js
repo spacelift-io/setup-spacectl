@@ -28006,6 +28006,8 @@ function getOctokit(token, options, ...additionalPlugins) {
 }
 
 // src/install.ts
+var import_crypto = require("crypto");
+var import_promises = require("fs/promises");
 var import_os4 = __toESM(require("os"));
 var import_path = __toESM(require("path"));
 var octokit = getOctokit(getInput("github-token"), {
@@ -28021,9 +28023,11 @@ async function installAndGetFolder() {
     info(`Found cached Spacectl at ${cached}`);
     return cached;
   }
-  const assetURL = await getAssetURL(version, arch3);
+  const zipName = getZipName(version, arch3);
+  const assetURL = getAssetURL(version, zipName);
   info(`Downloading Spacectl from ${assetURL}`);
   const zipPath = await downloadTool(assetURL);
+  await verifyChecksum(zipPath, zipName, version);
   const extractedFolder = await extractZip(zipPath, import_path.default.join(import_os4.default.homedir(), "spacectl"));
   info(`Extracted Spacectl to ${extractedFolder}`);
   await saveToCache(extractedFolder, version, arch3);
@@ -28033,10 +28037,31 @@ async function saveToCache(extractedFolder, version, arch3) {
   const cachedPath = await cacheDir(extractedFolder, "spacectl", version, arch3);
   info(`Cached Spacectl to ${cachedPath}`);
 }
-async function getAssetURL(version, arch3) {
+async function verifyChecksum(zipPath, zipName, version) {
+  const checksumsURL = getAssetURL(version, `spacectl_${version.substring(1)}_SHA256SUMS`);
+  const checksumsPath = await downloadTool(checksumsURL);
+  const checksums = await (0, import_promises.readFile)(checksumsPath, "utf8");
+  const expected = checksums.split("\n").map((line) => line.trim().split(/\s+/)).find(([, fileName]) => fileName === zipName)?.[0];
+  if (!expected) {
+    const errMsg = `Could not find a checksum for ${zipName} in ${checksumsURL}`;
+    setFailed(errMsg);
+    throw new Error(errMsg);
+  }
+  const actual = (0, import_crypto.createHash)("sha256").update(await (0, import_promises.readFile)(zipPath)).digest("hex");
+  if (actual !== expected) {
+    const errMsg = `Checksum mismatch for ${zipName}: expected ${expected}, got ${actual}`;
+    setFailed(errMsg);
+    throw new Error(errMsg);
+  }
+  info(`Verified the SHA-256 checksum of ${zipName}`);
+}
+function getZipName(version, arch3) {
   const versionWithoutLeadingV = version.substring(1);
   const platform2 = getPlatform();
-  return `${downloadURL}/${version}/spacectl_${versionWithoutLeadingV}_${platform2}_${arch3}.zip`;
+  return `spacectl_${versionWithoutLeadingV}_${platform2}_${arch3}.zip`;
+}
+function getAssetURL(version, fileName) {
+  return `${downloadURL}/${version}/${fileName}`;
 }
 async function getVersion() {
   let version = getInput("version");

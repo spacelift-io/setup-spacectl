@@ -31,6 +31,8 @@ steps:
       version: v1.15.0
 ```
 
+The action verifies the download against the `SHA256SUMS` file published with each `spacectl` release, and fails if the checksum doesn't match.
+
 ### Inputs
 
 | Name           | Description                                                                                                   | Default               |
